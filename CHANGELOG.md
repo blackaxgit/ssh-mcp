@@ -13,7 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-**opentelemetry-api is locked at 1.45.2, and a `[tool.uv]` constraint holds it there, clearing CVE-2026-126360 (GHSA-mf5v-w3w3-f6cg, Dependabot alert #53) (#91).** 1.45.1 parsed the W3C `traceparent` header in quadratic time. Unlike the recent dev-only advisories this one is reachable: mcp's server middleware extracts trace context from client-supplied request `_meta`, with or without an OpenTelemetry SDK installed, so a crafted request could burn CPU on the server. The container image and `uv sync --locked` install 1.45.2; a fresh `pip install blc-ssh-mcp` resolves it too, but the floor is uv-only because the dependency is transitive via mcp.
+**opentelemetry-api is locked at 1.45.2, and a `[tool.uv]` constraint keeps it at 1.45.2 or later, clearing CVE-2026-126360 (GHSA-mf5v-w3w3-f6cg, Dependabot alert #53) (#91).** 1.45.1 parsed the W3C `traceparent` header in quadratic time. Unlike the recent dev-only advisories this one is reachable: mcp's server middleware extracts trace context from client-supplied request `_meta`, with or without an OpenTelemetry SDK installed, so a crafted request could burn CPU on the server. The container image and `uv sync --locked` install 1.45.2; a fresh `pip install blc-ssh-mcp` resolves it too, but the floor is uv-only because the dependency is transitive via mcp.
+
+**`.trivyignore` no longer suppresses any CVE.** Its four perl-base entries (CVE-2026-42496, CVE-2026-8376, CVE-2026-13221, CVE-2026-57433) are fixed in trixie's perl 5.40.1-6+deb13u1, which the new base image ships, so the CRITICAL Trivy gate now scans the image with nothing ignored.
 
 ### Changed
 
