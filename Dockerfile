@@ -1,10 +1,10 @@
 # Multi-stage build for Python MCP server with uv package manager
-# Base: python:3.14-slim-trixie (Debian 13, 2026 standard)
-# 3.14 is a deliberate image target; the package itself supports >=3.11 and CI
+# Base: python:3.15-slim-trixie (Debian 13, 2026 standard)
+# 3.15 is a deliberate image target; the package itself supports >=3.11 and CI
 # runs the 3.11-3.15 matrix (pyproject.toml, .github/workflows/ci.yml).
 # Stage 1: Builder - compile dependencies with uv
 
-# python:3.14-slim-trixie
+# python:3.15-slim-trixie
 FROM python:3.15-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 AS builder
 
 # Copy uv from official distribution image (not using as base to keep image small)
@@ -45,7 +45,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 # Stage 2: Runtime - minimal production image
 
-# python:3.14-slim-trixie
+# python:3.15-slim-trixie
 FROM python:3.15-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
 
 # Create non-root user for security (uid 1000 standard)
