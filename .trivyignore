@@ -8,35 +8,14 @@
 # `severity: CRITICAL` (ci.yml), so fixable HIGH/MEDIUM OS CVEs are never
 # surfaced by that gate at all. Re-review each entry when the pinned base-image
 # digest in the Dockerfile changes: the base is pinned by digest, so the tag
-# string (python:3.14-slim-trixie) does NOT move when the scanned bytes — and
-# the perl version in them — do. Nothing in CI or tests enforces this review.
+# string (python:3.15-slim-trixie) does NOT move when the scanned bytes do.
+# Nothing in CI or tests enforces this review.
 #
-# Last reviewed 2026-09-06, on the base-image bump to
-# python:3.14-slim-trixie@sha256:cad9a2c8 (Debian 13.6, perl-base 5.40.1-6).
-# Trivy reported exactly three CRITICALs, all perl-base and all already listed:
-# CVE-2026-13221, CVE-2026-42496, CVE-2026-8376. CVE-2026-57433 did NOT surface
-# as CRITICAL in that run, but it is NOT stale and was deliberately kept: the
-# Debian tracker still reports trixie "vulnerable" at 5.40.1-6, fixed only in
-# forky/sid (5.42.3-1). Trivy's severity rating moves with its database; the
-# vulnerability does not. Deleting the entry would just hand CI a future red.
-# Earlier reviews: CVE-2026-42496 / CVE-2026-8376 — 2026-07-02 (perl version
-# not recorded); CVE-2026-13221 / CVE-2026-57433 — 2026-07-25.
-
-# perl-base (from python:3.14-slim-trixie). perl is never invoked at runtime:
-# ssh-mcp never shells out locally (no subprocess/os.system in src/ssh_mcp/) and
-# jump hosts go through asyncssh's in-process tunnel, not an `ssh` ProxyCommand.
-# Debian has not published a fix for any of these.
-CVE-2026-42496  # perl-archive-tar path traversal — Debian status: fix_deferred
-CVE-2026-8376   # perl regex-compile heap buffer overflow — Debian status: affected
-
-# Added 2026-07-25. Both surfaced as CRITICAL on the first Trivy run after the
-# `Lint` job was un-blocked (previously `docker` never reached the scan step —
-# which any job in `needs: [test, lint, audit]`, `audit` included, can still
-# cause; the scan itself is now two steps, published digest vs PR-local image).
-# Verified against the Debian security tracker: trixie is "vulnerable" at
-# perl 5.40.1-6 with NO fixed version published for trixie.
-CVE-2026-13221  # perl regex trie >65535 branches -> silently wrong matches; trixie: vulnerable, no fix
-# NOTE for re-review: CVE-2026-57433 IS fixed in Debian sid (5.42.2-3) and
-# forky (5.40.1-8) — just not in trixie. The moment the base image moves off
-# trixie this entry becomes FIXABLE and must be deleted, not carried forward.
-CVE-2026-57433  # Storable SX_HOOK signed-int overflow -> deserialization panic; trixie: vulnerable, no fix
+# Last reviewed 2026-12-01, on the base-image move to
+# python:3.15-slim-trixie@sha256:65a65fc7 (Debian 13.7, perl-base
+# 5.40.1-6+deb13u1). The file is intentionally empty of entries: all four
+# previously ignored perl-base CVEs (CVE-2026-42496, CVE-2026-8376,
+# CVE-2026-13221, CVE-2026-57433) are marked resolved for trixie by the Debian
+# security tracker at 5.40.1-6+deb13u1, the version this base ships, and a Trivy
+# scan of the published 3.15 image with no ignore file reports zero CRITICALs.
+# Fixable entries are deleted, not carried forward.

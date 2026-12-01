@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-01
+
+> **Why 0.9.3 and not 0.10.0:** nothing here makes a configuration that started on 0.9.2 refuse to start. The runtime dependency changes are lockfile-only patches (`opentelemetry-api`, `pydantic`); the only new declared floor is a uv constraint, and the container image's interpreter move adds no configuration surface.
+
+### Security
+
+**opentelemetry-api is locked at 1.45.2, and a `[tool.uv]` constraint keeps it at 1.45.2 or later, clearing CVE-2026-126360 (GHSA-mf5v-w3w3-f6cg, Dependabot alert #53) (#91).** 1.45.1 parsed the W3C `traceparent` header in quadratic time. Unlike the recent dev-only advisories this one is reachable: mcp's server middleware extracts trace context from client-supplied request `_meta`, with or without an OpenTelemetry SDK installed, so a crafted request could burn CPU on the server. The container image and `uv sync --locked` install 1.45.2; a fresh `pip install blc-ssh-mcp` resolves it too, but the floor is uv-only because the dependency is transitive via mcp.
+
+**`.trivyignore` no longer suppresses any CVE.** Its four perl-base entries (CVE-2026-42496, CVE-2026-8376, CVE-2026-13221, CVE-2026-57433) are fixed in trixie's perl 5.40.1-6+deb13u1, which the new base image ships, so the CRITICAL Trivy gate now scans the image with nothing ignored.
+
+### Changed
+
+**The container image runs Python 3.15 (#90).** The base moves from `python:3.14-slim-trixie` to `python:3.15-slim-trixie` (CPython 3.15.2), superseding 0.9.1's note that the image stays on 3.14. CI has tested 3.15 since 0.9.1, and every compiled runtime dependency ships cp315 or abi3 manylinux wheels for both amd64 and arm64, so nothing is built from source.
+
+**Locked dependency upgrades (#91).** Runtime: `opentelemetry-api` 1.45.1 → 1.45.2 (see Security), `pydantic` 2.14.1 → 2.14.4 (`pydantic-core` 2.50.1 → 2.50.5). Dev-only: `ruff` 0.17.2 → 0.17.6 (exact pin in the `dev` extra), `hypothesis` 6.170.11 → 6.170.22, `mypy` 2.4.0 → 2.4.1, `pytest` 9.1.1 → 9.2.0, `pytest-asyncio` 1.4.1 → 1.5.0, `packaging` 26.3 → 26.4, `pip` 26.2.2 → 26.3, `pyyaml` 6.0.3 → 6.0.4, `opentelemetry-sdk` 1.45.1 → 1.45.2, `opentelemetry-semantic-conventions` 0.66b1 → 0.66b2.
+
+**CI pins (#87).** `astral-sh/setup-uv` 10.3.2 → 10.3.3 and `docker/login-action` 4.7.0 → 4.8.0, each still pinned to a commit SHA. The `uv` version the workflows install stays 0.13.1.
+
 ## [0.9.2] - 2026-10-29
 
 > **Why 0.9.2 and not 0.10.0:** nothing here makes a configuration that started on 0.9.1 refuse to start. The only runtime dependency change is a lockfile-only `pydantic` patch; no declared floor in `pyproject.toml`'s `dependencies` moved.

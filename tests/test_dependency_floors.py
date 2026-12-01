@@ -132,6 +132,13 @@ SECURITY_FLOORS: dict[str, tuple[str, str]] = {
         "dependencies and from the --no-dev container image. Not reachable: "
         "only pip-audit's own cache entries are decoded.",
     ),
+    "opentelemetry-api": (
+        "1.45.2",
+        "CVE-2026-126360 / GHSA-mf5v-w3w3-f6cg: quadratic-time W3C traceparent "
+        "parsing, a CPU denial of service; fixed in 1.45.2. Transitive via mcp "
+        "and reachable: mcp's server middleware extracts trace context from "
+        "client-supplied request _meta even with no OpenTelemetry SDK installed.",
+    ),
 }
 
 # Packages that ssh-mcp imports directly and must therefore constrain in the

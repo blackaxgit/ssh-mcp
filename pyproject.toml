@@ -205,6 +205,13 @@ constraint-dependencies = [
     # pip-audit -> cachecontrol -> msgpack, decoding only pip-audit's own cache.
     # The floor keeps a future `uv lock` from regressing.
     "msgpack>=1.2.3",
+    # CVE-2026-126360 / GHSA-mf5v-w3w3-f6cg (medium) — quadratic-time W3C
+    # `traceparent` parsing, a CPU denial of service; fixed in 1.45.2. Transitive
+    # via mcp (which requires opentelemetry-api>=1.28.0) and REACHABLE: mcp's
+    # server middleware extracts trace context from client-supplied request
+    # `_meta` even with no OpenTelemetry SDK installed. The floor keeps a future
+    # `uv lock` from regressing.
+    "opentelemetry-api>=1.45.2",
 ]
 
 [tool.ruff.lint]
