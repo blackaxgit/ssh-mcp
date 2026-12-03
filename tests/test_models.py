@@ -297,3 +297,28 @@ class TestExecResult:
 
         assert result.stderr == "cat: missing.txt: No such file or directory"
         assert result.exit_code == 1
+
+
+class TestServerConfigReuseConnection:
+    """``reuse_connection`` toggles one-shot connections per operation."""
+
+    def test_defaults_to_true(self) -> None:
+        server = ServerConfig(name="web1", description="Web server 1")
+
+        assert server.reuse_connection is True
+
+    def test_accepts_false(self) -> None:
+        server = ServerConfig(
+            name="win1", description="Windows", reuse_connection=False
+        )
+
+        assert server.reuse_connection is False
+
+    @pytest.mark.parametrize("bad_value", ["false", "yes", 0, 1, None])
+    def test_rejects_non_bool(self, bad_value: object) -> None:
+        with pytest.raises(ValueError, match="reuse_connection"):
+            ServerConfig(
+                name="win1",
+                description="Windows",
+                reuse_connection=bad_value,  # type: ignore[arg-type]
+            )

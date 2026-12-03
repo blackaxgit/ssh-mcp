@@ -97,6 +97,16 @@ jump_host = "bastion"
 default_dir = "/srv/app"
 timeout = 120
 
+# Server whose sshd forces a wrapper command (e.g. Windows OpenSSH with a
+# ForceCommand script). Windows OpenSSH gives every exec channel after the
+# first on one connection the FIRST channel's SSH_ORIGINAL_COMMAND, so the
+# cached connection must not be reused: reuse_connection = false opens a new
+# connection per execute/upload/download and closes it afterwards (default true).
+[servers.win-app-01]
+description = "Windows app server behind a ForceCommand wrapper"
+groups = ["staging"]
+reuse_connection = false
+
 # Server with multiple groups and custom user
 [servers.monitor-01]
 description = "Monitoring: Prometheus, Grafana, Alertmanager (Ubuntu 22.04)"

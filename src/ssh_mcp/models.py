@@ -169,6 +169,13 @@ class ServerConfig:
         default_dir: Default working directory for commands
         timeout: Override command timeout for this server, in seconds
             (1..3600)
+        reuse_connection: Keep one cached SSH connection for this server and
+            reuse it across operations (default True). False opens a
+            brand-new connection for every execute / group execute /
+            upload / download and closes it right after, never caching it.
+            Needed for Windows OpenSSH forced-command wrappers, which hand
+            every exec channel after the first on one connection the FIRST
+            channel's ``SSH_ORIGINAL_COMMAND``.
     """
 
     name: str
@@ -181,6 +188,7 @@ class ServerConfig:
     jump_host: str | None = None
     default_dir: str | None = None
     timeout: int | None = Field(default=None, ge=1, le=3600)
+    reuse_connection: bool = Field(default=True, strict=True)
 
     @field_validator("groups", mode="before")
     @classmethod

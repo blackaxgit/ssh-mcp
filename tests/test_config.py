@@ -434,3 +434,48 @@ groups = {groups_value}
     def test_config_error_is_valueerror_subclass(self) -> None:
         """ConfigError must remain a ValueError subclass for backward compat."""
         assert issubclass(ConfigError, ValueError)
+
+
+class TestReuseConnectionKey:
+    """TOML parsing of the per-server ``reuse_connection`` key."""
+
+    _TEMPLATE = """
+[groups]
+win = {{ description = "Windows" }}
+
+[servers.win1]
+description = "Windows host"
+groups = ["win"]
+{extra}
+
+[servers.lin1]
+description = "Linux host"
+groups = ["win"]
+"""
+
+    def _load(self, tmp_path: Path, extra: str) -> ServerRegistry:
+        f = tmp_path / "reuse.toml"
+        f.write_text(self._TEMPLATE.format(extra=extra))
+        return ServerRegistry(str(f))
+
+    def test_false_is_parsed_and_default_stays_true(self, tmp_path: Path) -> None:
+        registry = self._load(tmp_path, "reuse_connection = false")
+
+        assert registry.get_server("win1").reuse_connection is False
+        assert registry.get_server("lin1").reuse_connection is True
+
+    def test_omitted_defaults_to_true(self, tmp_path: Path) -> None:
+        registry = self._load(tmp_path, "")
+
+        assert registry.get_server("win1").reuse_connection is True
+
+    @pytest.mark.parametrize("raw", ['"false"', "0", "1", '"yes"'])
+    def test_non_bool_rejected_naming_key_and_server(
+        self, tmp_path: Path, raw: str
+    ) -> None:
+        with pytest.raises(ConfigError) as exc_info:
+            self._load(tmp_path, f"reuse_connection = {raw}")
+
+        msg = str(exc_info.value)
+        assert "reuse_connection" in msg
+        assert "win1" in msg
