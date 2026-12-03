@@ -4265,3 +4265,197 @@ groups = ["test"]
             "asyncio.to_thread — Defect 3"
         )
         assert (root / "dest2.bin").read_bytes() == b"hello"
+
+
+class TestReuseConnection:
+    """``reuse_connection`` per-server option: cached vs one-shot connections."""
+
+    def _make_manager(self, tmp_path, *, transfer_root: bool = False) -> SSHManager:
+        config = tmp_path / "servers.toml"
+        config.write_text(
+            """
+[groups]
+g = { description = "g" }
+
+[servers.cached]
+description = "Cached connection (default)"
+groups = ["g"]
+
+[servers.fresh1]
+description = "One-shot connections"
+groups = ["g"]
+reuse_connection = false
+
+[servers.fresh2]
+description = "One-shot connections"
+groups = ["g"]
+reuse_connection = false
+"""
+        )
+        settings = Settings()
+        if transfer_root:
+            root = tmp_path / "transfers"
+            root.mkdir(mode=0o700)
+            settings = Settings(transfer_root=str(root))
+        return SSHManager(ServerRegistry(str(config)), settings)
+
+    @staticmethod
+    def _make_conn(*, create_process_error: Exception | None = None):
+        from unittest.mock import AsyncMock, MagicMock
+
+        process = TestAuditLogRedaction._make_mock_process(stdout_chunks=(b"ok",))
+        conn = MagicMock()
+        if create_process_error is None:
+            conn.create_process = AsyncMock(return_value=process)
+        else:
+            conn.create_process = AsyncMock(side_effect=create_process_error)
+        conn.is_closed = MagicMock(return_value=False)
+        conn.close = MagicMock()
+        conn.wait_closed = AsyncMock(return_value=None)
+        return conn
+
+    async def test_default_true_reuses_cached_connection(self, tmp_path) -> None:
+        from unittest.mock import AsyncMock, patch
+
+        manager = self._make_manager(tmp_path)
+        conn = self._make_conn()
+
+        with patch.object(
+            manager, "_create_connection", AsyncMock(return_value=conn)
+        ) as create:
+            first = await manager.execute("cached", "true")
+            second = await manager.execute("cached", "true")
+
+        assert first.error is None and second.error is None
+        assert create.await_count == 1
+        assert manager._connections["cached"] is conn
+        conn.close.assert_not_called()
+
+    async def test_false_creates_and_closes_a_connection_per_execute(
+        self, tmp_path
+    ) -> None:
+        from unittest.mock import AsyncMock, patch
+
+        manager = self._make_manager(tmp_path)
+        conns = [self._make_conn(), self._make_conn()]
+
+        with patch.object(
+            manager, "_create_connection", AsyncMock(side_effect=conns)
+        ) as create:
+            first = await manager.execute("fresh1", "true")
+            second = await manager.execute("fresh1", "true")
+
+        assert first.error is None and second.error is None
+        assert create.await_count == 2
+        for conn in conns:
+            conn.create_process.assert_awaited_once()
+            conn.close.assert_called_once()
+            conn.wait_closed.assert_awaited_once()
+        assert "fresh1" not in manager._connections
+        assert "fresh1" not in manager._last_used
+
+    async def test_false_closes_connection_when_command_raises(self, tmp_path) -> None:
+        from unittest.mock import AsyncMock, patch
+
+        manager = self._make_manager(tmp_path)
+        conn = self._make_conn(create_process_error=RuntimeError("boom"))
+
+        with patch.object(manager, "_create_connection", AsyncMock(return_value=conn)):
+            result = await manager.execute("fresh1", "true")
+
+        assert result.error is not None and "boom" in result.error
+        conn.close.assert_called_once()
+        conn.wait_closed.assert_awaited_once()
+        assert "fresh1" not in manager._connections
+
+    async def test_false_closes_connection_on_command_timeout(self, tmp_path) -> None:
+        from unittest.mock import AsyncMock, patch
+
+        manager = self._make_manager(tmp_path)
+        conn = self._make_conn()
+        conn.create_process = AsyncMock(
+            return_value=TestAuditLogRedaction._make_mock_process(hang=True)
+        )
+
+        with patch.object(manager, "_create_connection", AsyncMock(return_value=conn)):
+            result = await manager.execute("fresh1", "true", timeout=0.05)
+
+        assert result.error is not None and "timeout" in result.error.lower()
+        conn.close.assert_called_once()
+        conn.wait_closed.assert_awaited_once()
+
+    async def test_close_failure_does_not_mask_result(self, tmp_path) -> None:
+        from unittest.mock import AsyncMock, patch
+
+        manager = self._make_manager(tmp_path)
+        conn = self._make_conn()
+        conn.wait_closed = AsyncMock(side_effect=OSError("already gone"))
+
+        with patch.object(manager, "_create_connection", AsyncMock(return_value=conn)):
+            result = await manager.execute("fresh1", "true")
+
+        assert result.error is None
+        assert result.stdout == "ok"
+
+    async def test_group_execute_uses_one_connection_per_server(self, tmp_path) -> None:
+        from unittest.mock import AsyncMock, patch
+
+        manager = self._make_manager(tmp_path)
+        by_name: dict[str, object] = {}
+
+        async def _create(server, _depth: int = 0):
+            conn = self._make_conn()
+            by_name[server.name] = conn
+            return conn
+
+        with patch.object(
+            manager, "_create_connection", AsyncMock(side_effect=_create)
+        ):
+            results = await manager.execute_on_group("g", "true")
+
+        assert len(results) == 3
+        assert all(r.error is None for r in results)
+        fresh = [by_name["fresh1"], by_name["fresh2"]]
+        for conn in fresh:
+            conn.close.assert_called_once()  # type: ignore[attr-defined]
+            conn.wait_closed.assert_awaited_once()  # type: ignore[attr-defined]
+        assert set(manager._connections) == {"cached"}
+
+    async def test_download_false_closes_connection_on_error(self, tmp_path) -> None:
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        manager = self._make_manager(tmp_path, transfer_root=True)
+        conn = self._make_conn()
+        sftp = MagicMock()
+        sftp.stat = AsyncMock(side_effect=OSError("no such file"))
+        sftp_ctx = MagicMock()
+        sftp_ctx.__aenter__ = AsyncMock(return_value=sftp)
+        sftp_ctx.__aexit__ = AsyncMock(return_value=None)
+        conn.start_sftp_client = MagicMock(return_value=sftp_ctx)
+
+        with patch.object(manager, "_create_connection", AsyncMock(return_value=conn)):
+            with pytest.raises(RuntimeError, match="Download failed"):
+                await manager.download("fresh1", "/tmp/x.bin", "x.bin")
+
+        conn.close.assert_called_once()
+        conn.wait_closed.assert_awaited_once()
+        assert "fresh1" not in manager._connections
+
+    async def test_upload_false_closes_connection_on_error(self, tmp_path) -> None:
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        manager = self._make_manager(tmp_path, transfer_root=True)
+        (tmp_path / "transfers" / "up.bin").write_bytes(b"data")
+        conn = self._make_conn()
+        sftp_ctx = MagicMock()
+        sftp_ctx.__aenter__ = AsyncMock(side_effect=OSError("sftp unavailable"))
+        sftp_ctx.__aexit__ = AsyncMock(return_value=None)
+        conn.start_sftp_client = MagicMock(return_value=sftp_ctx)
+
+        with patch.object(manager, "_create_connection", AsyncMock(return_value=conn)):
+            with pytest.raises(RuntimeError, match="Upload failed"):
+                await manager.upload("fresh1", "up.bin", "/tmp/up.bin")
+
+        conn.close.assert_called_once()
+        conn.wait_closed.assert_awaited_once()
+        assert "fresh1" not in manager._connections

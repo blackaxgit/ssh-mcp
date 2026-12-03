@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+**`reuse_connection` per-server option (default `true`).** Setting `reuse_connection = false` on a `[servers.*]` block makes every `execute`, `execute_on_group`, `upload_file` and `download_file` operation on that server open a brand-new SSH connection (jump host handling unchanged; the jump host's own connection stays cached per its own setting) and close it, waiting for the close, right after the operation — on success or error — without ever storing it in the connection pool. This is needed for Windows OpenSSH hosts that run a `ForceCommand` wrapper: Windows OpenSSH hands every exec channel after the first on one connection the first channel's `SSH_ORIGINAL_COMMAND`, so with a cached connection every command after the first returned the first command's output. The key must be a TOML boolean; a non-boolean value is rejected at load. With the default `true`, behaviour is unchanged.
+
 ## [0.9.3] - 2026-12-01
 
 > **Why 0.9.3 and not 0.10.0:** nothing here makes a configuration that started on 0.9.2 refuse to start. The runtime dependency changes are lockfile-only patches (`opentelemetry-api`, `pydantic`); the only new declared floor is a uv constraint, and the container image's interpreter move adds no configuration surface.

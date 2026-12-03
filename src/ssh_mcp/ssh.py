@@ -1554,6 +1554,7 @@ class SSHManager:
         stays thin and the complex exit-path logic below does not need
         per-branch tracing glue.
         """
+        fresh_conn: asyncssh.SSHClientConnection | None = None
         try:
             server = self.registry.get_server(server_name)
 
@@ -1619,7 +1620,7 @@ class SSHManager:
                 effective_command = f"cd {shlex.quote(cd_dir)} && {command}"
 
             # Get or create connection
-            conn = await self._get_connection(server_name)
+            conn, _, fresh_conn = await self._open_connection(server_name)
 
             # S10: conn.run() buffers the ENTIRE remote output before
             # max_output_bytes truncates it — the setting bounded the
@@ -1874,6 +1875,10 @@ class SSHManager:
                 exit_code=None,
                 error=f"Unexpected error: {redacted}",
             )
+
+        finally:
+            if fresh_conn is not None:
+                await self._close_fresh_connection(server_name, fresh_conn)
 
     async def execute_on_group(
         self,
@@ -2169,9 +2174,12 @@ class SSHManager:
             )
         )
         local_fd: int | None = None
+        fresh_conn: asyncssh.SSHClientConnection | None = None
         try:
             try:
-                conn = await self._get_connection(server_name)
+                conn, connection_id, fresh_conn = await self._open_connection(
+                    server_name
+                )
             except KeyError as e:
                 # N1: get_server() raises a raw KeyError for an unknown
                 # server name, outside the documented ValueError/RuntimeError
@@ -2183,7 +2191,7 @@ class SSHManager:
             # start/complete/failed lines all share the connection_id.
             ctx_tokens.update(
                 structlog.contextvars.bind_contextvars(
-                    connection_id=self._connection_ids.get(server_name, "unknown"),
+                    connection_id=connection_id,
                 )
             )
             self._audit.info("sftp.upload.start")
@@ -2329,6 +2337,8 @@ class SSHManager:
         finally:
             if local_fd is not None:
                 os.close(local_fd)
+            if fresh_conn is not None:
+                await self._close_fresh_connection(server_name, fresh_conn)
             structlog.contextvars.reset_contextvars(**ctx_tokens)
 
     async def download(
@@ -2409,16 +2419,19 @@ class SSHManager:
         # is created (below) so the cleanup unlink can prove IDENTITY, not
         # just path confinement — see _unlink_beneath's docstring.
         created_ino: tuple[int, int] | None = None
+        fresh_conn: asyncssh.SSHClientConnection | None = None
         try:
             try:
-                conn = await self._get_connection(server_name)
+                conn, connection_id, fresh_conn = await self._open_connection(
+                    server_name
+                )
             except KeyError as e:
                 # N1: see _upload_impl — convert to the documented contract.
                 raise ValueError(f"Server not found: {e}") from e
 
             ctx_tokens.update(
                 structlog.contextvars.bind_contextvars(
-                    connection_id=self._connection_ids.get(server_name, "unknown"),
+                    connection_id=connection_id,
                 )
             )
             self._audit.info("sftp.download.start")
@@ -2593,6 +2606,8 @@ class SSHManager:
         finally:
             if local_fd is not None:
                 os.close(local_fd)
+            if fresh_conn is not None:
+                await self._close_fresh_connection(server_name, fresh_conn)
             structlog.contextvars.reset_contextvars(**ctx_tokens)
 
     async def close_all(self) -> None:
@@ -2662,6 +2677,60 @@ class SSHManager:
             if self._transfer_root_fd is not None:
                 os.close(self._transfer_root_fd)
                 self._transfer_root_fd = None
+
+    async def _open_connection(
+        self, server_name: str
+    ) -> tuple[asyncssh.SSHClientConnection, str, asyncssh.SSHClientConnection | None]:
+        """Return a connection for one operation, honouring ``reuse_connection``.
+
+        With ``reuse_connection=True`` (the default) this is exactly
+        ``_get_connection``: the cached connection is returned and the third
+        tuple element is ``None``. With ``reuse_connection=False`` a brand-new
+        connection is built via ``_create_connection`` (jump host handling
+        unchanged — the jump host's own connection stays cached per ITS
+        setting), is never stored in ``_connections``, and is returned as the
+        third element so the caller can hand it to
+        ``_close_fresh_connection`` once the operation ends. No server lock
+        is held while the operation runs, same as the cached path.
+
+        Why: Windows OpenSSH hands every exec channel after the first on one
+        connection the FIRST channel's ``SSH_ORIGINAL_COMMAND``, so a
+        forced-command wrapper there must see one connection per command.
+
+        Returns:
+            ``(connection, connection_id, fresh_connection_or_None)``
+
+        Raises:
+            KeyError: If server not found in registry
+            Various SSH exceptions on connection failure
+        """
+        server = self.registry.get_server(server_name)
+        if server.reuse_connection:
+            conn = await self._get_connection(server_name)
+            return conn, self._connection_ids.get(server_name, "unknown"), None
+
+        conn = await self._create_connection(server)
+        connection_id = _make_connection_id(server_name)
+        logger.info(
+            "Created one-shot connection to %s (id=%s)",
+            _safe_log_value(server_name),
+            connection_id,
+        )
+        return conn, connection_id, conn
+
+    async def _close_fresh_connection(
+        self, server_name: str, conn: asyncssh.SSHClientConnection
+    ) -> None:
+        """Close a one-shot connection and wait for the close to finish."""
+        try:
+            conn.close()
+            await conn.wait_closed()
+        except Exception as e:  # noqa: BLE001 - cleanup of a one-shot connection must never mask the operation's own result or error
+            logger.warning(
+                "Error closing one-shot connection to %s: %s",
+                _safe_log_value(server_name),
+                _safe_exc(e),
+            )
 
     async def _get_connection(
         self, server_name: str, _depth: int = 0
