@@ -2686,12 +2686,17 @@ class SSHManager:
         With ``reuse_connection=True`` (the default) this is exactly
         ``_get_connection``: the cached connection is returned and the third
         tuple element is ``None``. With ``reuse_connection=False`` a brand-new
-        connection is built via ``_create_connection`` (jump host handling
-        unchanged — the jump host's own connection stays cached per ITS
-        setting), is never stored in ``_connections``, and is returned as the
-        third element so the caller can hand it to
+        connection is built via ``_create_connection``, is never stored in
+        ``_connections``, and is returned as the third element so the caller
+        can hand it to
         ``_close_fresh_connection`` once the operation ends. No server lock
         is held while the operation runs, same as the cached path.
+
+        A jump host, if any, is still reached through ``_get_connection``
+        (see ``_create_connection``), so its tunnel connection stays pooled
+        whatever its own ``reuse_connection`` says: tunnels use direct-tcpip
+        channels, not exec channels, so the forced-command problem does not
+        apply to them.
 
         Why: Windows OpenSSH hands every exec channel after the first on one
         connection the FIRST channel's ``SSH_ORIGINAL_COMMAND``, so a

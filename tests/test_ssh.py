@@ -4459,3 +4459,52 @@ reuse_connection = false
         conn.close.assert_called_once()
         conn.wait_closed.assert_awaited_once()
         assert "fresh1" not in manager._connections
+
+    async def test_false_target_behind_jump_host_keeps_jump_connection_cached(
+        self, tmp_path
+    ) -> None:
+        from unittest.mock import AsyncMock, patch
+
+        config = tmp_path / "jump.toml"
+        config.write_text(
+            """
+[groups]
+g = { description = "g" }
+
+[servers.bastion]
+description = "Jump host"
+groups = ["g"]
+
+[servers.target]
+description = "One-shot target behind the bastion"
+groups = ["g"]
+jump_host = "bastion"
+reuse_connection = false
+"""
+        )
+        manager = SSHManager(ServerRegistry(str(config)), Settings())
+        jump_conn = self._make_conn()
+        target_conn = self._make_conn()
+
+        async def _connect(host, **kwargs):
+            return target_conn if "tunnel" in kwargs else jump_conn
+
+        get_connection = AsyncMock(wraps=manager._get_connection)
+        with (
+            patch(
+                "ssh_mcp.ssh.asyncssh.connect", AsyncMock(side_effect=_connect)
+            ) as connect,
+            patch.object(manager, "_get_connection", get_connection),
+        ):
+            result = await manager.execute("target", "true")
+
+        assert result.error is None
+        # The jump host is reached through the pool, at depth 1...
+        get_connection.assert_awaited_once_with("bastion", 1)
+        assert connect.await_args_list[-1].kwargs["tunnel"] is jump_conn
+        assert manager._connections == {"bastion": jump_conn}
+        # ...and only the one-shot target connection is closed.
+        target_conn.close.assert_called_once()
+        target_conn.wait_closed.assert_awaited_once()
+        jump_conn.close.assert_not_called()
+        jump_conn.wait_closed.assert_not_awaited()
