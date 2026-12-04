@@ -462,7 +462,8 @@ class TestLinearTime:
         "unclosed_squote": "token='" * (_MIB // 7),
         "pem_begin_repeat": "-----BEGIN PRIVATE KEY-----" * (_MIB // 27),
         "pem_long_header": "-----BEGIN " + "A" * _MIB,
-        "pem_unterminated": "-----BEGIN PRIVATE KEY-----\n" + "A" * _MIB,  # gitleaks:allow (synthetic fixture)
+        "pem_unterminated": "-----BEGIN PRIVATE KEY-----\n"
+        + "A" * _MIB,  # gitleaks:allow (synthetic fixture)
         "url_marker_repeat": "://a:" * (_MIB // 5),
         "url_long_host": "http://" + "a" * _MIB,
         "long_word": "a" * _MIB,
