@@ -400,6 +400,145 @@ class TestExecuteOnGroup:
 
 
 # ---------------------------------------------------------------------------
+# redact_output setting — applied to the execute tools' final string
+# ---------------------------------------------------------------------------
+
+
+class TestRedactOutputSetting:
+    """``execute`` and ``execute_on_group`` mask secrets only when opted in."""
+
+    _CONFIG = """
+[settings]
+redact_output = {value}
+
+[groups]
+g1 = {{ description = "Group" }}
+
+[servers.web1]
+description = "Web"
+groups = ["g1"]
+"""
+
+    def _init(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, value: str
+    ) -> MagicMock:
+        cfg = tmp_path / "redact.toml"
+        cfg.write_text(self._CONFIG.format(value=value))
+        mock_ssh = MagicMock(spec=SSHManager)
+        monkeypatch.setattr(server_module, "_registry", ServerRegistry(str(cfg)))
+        monkeypatch.setattr(server_module, "_ssh", mock_ssh)
+        return mock_ssh
+
+    @staticmethod
+    def _result() -> ExecResult:
+        return ExecResult(
+            server="web1",
+            command="env",
+            stdout="DB_PASSWORD=hunter2\nuser=bob host=10.0.0.5 ops@example.com",
+            stderr="token=abc123",
+            exit_code=0,
+            duration_ms=5,
+        )
+
+    @pytest.mark.parametrize("value", ["true", "false"])
+    async def test_execute(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, value: str
+    ) -> None:
+        mock_ssh = self._init(monkeypatch, tmp_path, value)
+        mock_ssh.execute = AsyncMock(return_value=self._result())
+
+        out = await server_module.execute(server="web1", command="env")
+
+        if value == "true":
+            assert "hunter2" not in out
+            assert "abc123" not in out
+            assert "DB_PASSWORD=[REDACTED]" in out
+            assert "token=[REDACTED]" in out
+            # Logins, hosts, e-mail addresses and IPs stay readable.
+            assert "user=bob host=10.0.0.5 ops@example.com" in out
+        else:
+            assert "DB_PASSWORD=hunter2" in out
+            assert "token=abc123" in out
+            assert "[REDACTED]" not in out
+
+    @pytest.mark.parametrize("value", ["true", "false"])
+    async def test_execute_on_group(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, value: str
+    ) -> None:
+        mock_ssh = self._init(monkeypatch, tmp_path, value)
+        failed = ExecResult(
+            server="web2",
+            command="env",
+            stdout="",
+            stderr="",
+            exit_code=None,
+            error="login failed: Password=s3cr3t;",
+        )
+        mock_ssh.execute_on_group = AsyncMock(return_value=[self._result(), failed])
+
+        out = await server_module.execute_on_group(group="g1", command="env")
+
+        if value == "true":
+            assert "hunter2" not in out
+            assert "s3cr3t" not in out
+            assert "DB_PASSWORD=[REDACTED]" in out
+            assert "user=bob host=10.0.0.5 ops@example.com" in out
+        else:
+            assert "hunter2" in out
+            assert "s3cr3t" in out
+            assert "[REDACTED]" not in out
+
+    async def test_default_config_does_not_redact(self, mock_init: MagicMock) -> None:
+        """The shared ``tmp_config_file`` omits the key: behaviour unchanged."""
+        mock_init.execute = AsyncMock(return_value=self._result())
+
+        out = await server_module.execute(server="test-web1", command="env")
+
+        assert "DB_PASSWORD=hunter2" in out
+
+    @pytest.mark.parametrize("value", ["true", "false"])
+    async def test_converted_exception_text(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, value: str
+    ) -> None:
+        """The text of an exception turned into a ToolError follows the setting."""
+        mock_ssh = self._init(monkeypatch, tmp_path, value)
+        mock_ssh.execute = AsyncMock(
+            side_effect=RuntimeError("remote said dbToken: qq77x and user bob")
+        )
+
+        with pytest.raises(ToolError) as exc_info:
+            await server_module.execute(server="web1", command="env")
+
+        message = str(exc_info.value)
+        if value == "true":
+            assert "qq77x" not in message
+            assert "dbToken: [REDACTED]" in message
+            assert "user bob" in message
+        else:
+            assert "dbToken: qq77x" in message
+
+    async def test_redaction_runs_off_the_event_loop(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import threading
+
+        mock_ssh = self._init(monkeypatch, tmp_path, "true")
+        mock_ssh.execute = AsyncMock(return_value=self._result())
+        threads: list[int] = []
+
+        def spy(text: str) -> str:
+            threads.append(threading.get_ident())
+            return text
+
+        monkeypatch.setattr(server_module, "redact_output", spy)
+
+        await server_module.execute(server="web1", command="env")
+
+        assert threads
+        assert threads[0] != threading.get_ident()
+
+
+# ---------------------------------------------------------------------------
 # upload_file
 # ---------------------------------------------------------------------------
 

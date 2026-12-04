@@ -46,6 +46,12 @@ known_hosts = true
 # exhaust file descriptors or trigger fleet-wide load spikes.
 max_parallel_hosts = 10
 
+# Opt-in: mask secrets (PEM private keys, password/token/api_key-style
+# key=value pairs, Authorization/Bearer values, URL passwords) in everything
+# execute / execute_on_group return. Logins, e-mails, IPs and host names stay
+# readable. Heuristic, so it is not a substitute for keeping secrets off hosts.
+# redact_output = true
+
 # =============================================================================
 # GROUP DEFINITIONS
 # =============================================================================
