@@ -42,6 +42,7 @@ from ssh_mcp.formatting import (
     format_group_table,
     format_server_table,
 )
+from ssh_mcp.redact import redact_output
 from ssh_mcp.ssh import SSHManager, _redact_secrets
 
 # ---------------------------------------------------------------------------
@@ -388,7 +389,7 @@ def _mcp_tool(func: F) -> F:
             redacted = _redact_secrets(str(e))
             redacted_tb = _redact_secrets("".join(traceback.format_exception(e)))
             logger.error("%s failed: %s\n%s", tool_name, redacted, redacted_tb)
-            raise ToolError(redacted) from e
+            raise ToolError(await _finalize_output(redacted)) from e
 
     return cast(F, wrapper)
 
@@ -443,6 +444,21 @@ async def list_groups() -> str:
     }
 
     return format_group_table(groups, server_counts)
+
+
+async def _finalize_output(text: str) -> str:
+    """Mask secrets in a tool's result text when ``redact_output`` is on.
+
+    Applied to the fully formatted string, not to ``ExecResult`` fields, so
+    stdout, stderr, the echoed command and error text are all covered in one
+    place; ``_mcp_tool`` also runs the text of a converted exception through
+    it. The redaction runs in a worker thread so a large output does not
+    stall the event loop. A no-op (the text is returned as-is) when the
+    setting is off, or when the server is not initialised yet.
+    """
+    if _registry is not None and _registry.settings.redact_output:
+        return await asyncio.to_thread(redact_output, text)
+    return text
 
 
 def _check_command_length(command: str, max_bytes: int) -> None:
@@ -520,11 +536,13 @@ async def execute(
         worst case is 2x that setting. A truncated stream ends with
         ``[... output truncated at N bytes]``, and hitting the cap TERMINATES
         the remote process rather than letting it keep writing.
+        With ``redact_output = true`` in ``[settings]``, secrets in the whole
+        result are masked (see ``ssh_mcp.redact``).
     """
     ssh = _get_ssh()
     _check_command_length(command, _get_registry().settings.max_command_bytes)
     result = await ssh.execute(server, command, timeout, working_dir, force, dry_run)
-    return format_exec_result(result)
+    return await _finalize_output(format_exec_result(result))
 
 
 @mcp.tool()
@@ -573,13 +591,15 @@ async def execute_on_group(
     Returns:
         Formatted summary showing per-server results, success/failure counts,
         and aggregate exit status.
+        With ``redact_output = true`` in ``[settings]``, secrets in the whole
+        summary are masked (see ``ssh_mcp.redact``).
     """
     ssh = _get_ssh()
     _check_command_length(command, _get_registry().settings.max_command_bytes)
     results = await ssh.execute_on_group(
         group, command, timeout, working_dir, fail_fast, force, dry_run
     )
-    return format_group_results(results, group)
+    return await _finalize_output(format_group_results(results, group))
 
 
 @mcp.tool()

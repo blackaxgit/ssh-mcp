@@ -102,6 +102,18 @@ class Settings:
             reaper closes them, so open descriptors can still exceed this
             number. Bounded to 1..100 to keep fleet-wide load spikes and
             descriptor growth in check.
+        redact_output: Mask secrets in everything the execute tools return
+            from remote hosts (default False, so output is returned verbatim).
+            When true, ``execute`` and ``execute_on_group`` run their final
+            result string — stdout, stderr, the echoed command and any error
+            text, including the text of a converted exception — through
+            ``ssh_mcp.redact.redact_output`` (in a worker thread): PEM private
+            keys, ``key=value`` / ``key: value`` secrets (password, token,
+            api_key, ...), ``Authorization`` / ``Bearer`` credentials and the
+            password part of ``scheme://user:pass@host`` URLs. Logins, e-mail
+            addresses, IPs and host names are left alone. Heuristic: it
+            cannot recognise a secret that carries no key name. Must be a
+            TOML boolean.
     """
 
     # ``validate_default=True`` is load-bearing on the path fields: pydantic
@@ -117,6 +129,7 @@ class Settings:
     connection_idle_timeout: int = Field(default=300, ge=10)
     known_hosts: bool = True
     max_parallel_hosts: int = Field(default=10, ge=1, le=100)
+    redact_output: bool = Field(default=False, strict=True)
 
     @field_validator("ssh_config_path", "transfer_root")
     @classmethod

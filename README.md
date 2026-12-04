@@ -324,6 +324,7 @@ max_command_bytes = 65536     # reject longer command strings at the tool bounda
 connection_idle_timeout = 300 # seconds; eviction scan runs every 60s
 known_hosts = true            # false removes MITM protection
 max_parallel_hosts = 10       # process-wide concurrency cap for group execution (1..100)
+redact_output = false         # true masks secrets in execute / execute_on_group results (default false)
 
 [groups]
 production = { description = "Production servers" }
@@ -350,6 +351,10 @@ Note two things about the timeouts, because the names invite confusion:
 - Per-command timeout comes from the `timeout` argument of `execute` / `execute_on_group` (default 30) — unless the server block sets `timeout = N`, which **wins over the caller's argument**.
 
 `max_parallel_hosts` bounds the whole process, not a single call: the semaphore is built once at startup, so concurrent `execute_on_group` calls share the same budget rather than each getting their own.
+
+`redact_output` (boolean, default `false`) is opt-in output masking. With `redact_output = true`, `execute` and `execute_on_group` pass their final result — stdout, stderr, the echoed command and error text, plus the text of any error the tool raises — through a redactor before returning it: PEM private keys become `[REDACTED PRIVATE KEY]` (an unterminated block, from truncated output, is masked up to the truncation marker, the next blank line or an `Exit code:` line); `key=value` / `key: value` pairs whose key is `password`, `passphrase`, `pwd`, `secret` (also `secret_key`, `secret_access_key`), `token`, `api_key`, `access_key` or `client_secret` keep the key and separator and have the value replaced by `[REDACTED]`, and `pass` / `passwd` do the same with `=` only (so `/etc/passwd:` lines are left alone); keys match as the tail of a longer name too (`PGPASSWORD`, `dbPassword`, `"accessToken"`), so a harmless name ending in one (`bypass=1`) is masked as well; quoted values are masked through the closing quote (escape-aware), which covers connection strings like `Password=x;`; `Authorization:` headers and `Bearer` tokens are masked; and the password of `scheme://user:pass@host` URLs is replaced (`scheme://user:[REDACTED]@host`, the user stays). Logins, e-mail addresses, IP addresses and host names are deliberately left readable so output stays diagnosable. The rules are heuristic — a secret printed with no key name is not recognised — and run in linear time, off the event loop. `upload_file` and `download_file` return only a confirmation message, so they are unaffected.
+
+Edge behaviour of `redact_output`: a `pwd` / `PWD` value that starts with `/` (`PWD=/home/x`, `OLDPWD=/tmp` in `env` output) is the working directory and stays visible, so a password beginning with `/` after `pwd=` is not masked; `secret_key_base` is masked; an unquoted `Authorization:` value stops at a quote that closes nothing (`curl -H "Authorization: Bearer x" https://host/` keeps its closing quote and the URL); and a URL's authority ends at a quote or angle bracket, so `["http://host:8080","ops@example.com"]` is not read as credentials.
 
 Per-server overrides (`hostname`, `port`, `user`, `identity_file`, `jump_host`, `default_dir`, `timeout`) take precedence over `~/.ssh/config`. See [config/servers.example.toml](https://github.com/blackaxgit/ssh-mcp/blob/main/config/servers.example.toml) for the annotated reference.
 
